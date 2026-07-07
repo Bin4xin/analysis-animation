@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微锐终端保密检查工具 v1.5 — 机器码与激活码分析动画</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
+
+  :root {
+    --bg: #0a0e17;
+    --bg-card: #111827;
+    --cyan: #00e5ff;
+    --amber: #ffab00;
+    --red: #ff1744;
+    --green: #00e676;
+    --purple: #b388ff;
+    --text: #e0e0e0;
+    --text-dim: #607d8b;
+    --border: #1e293b;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    overflow-x: hidden;
+    min-height: 100vh;
+  }
+
+  /* Background grid */
+  body::before {
+    content: '';
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-image:
+      linear-gradient(rgba(0,229,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,229,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .container {
+    position: relative;
+    z-index: 1;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 40px 20px;
+  }
+
+  /* Header */
+  .header {
+    text-align: center;
+    margin-bottom: 60px;
+    opacity: 0;
+    animation: fadeInUp 1s ease forwards;
+  }
+
+  .header h1 {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--cyan);
+    letter-spacing: 2px;
+    margin-bottom: 8px;
+  }
+
+  .header .subtitle {
+    font-size: 14px;
+    color: var(--text-dim);
+    font-weight: 300;
+  }
+
+  .header .badge {
+    display: inline-block;
+    margin-top: 12px;
+    padding: 4px 12px;
+    border: 1px solid var(--amber);
+    border-radius: 4px;
+    color: var(--amber);
+    font-size: 11px;
+    letter-spacing: 1px;
+  }
+
+  /* Section */
+  .section {
+    margin-bottom: 60px;
+    opacity: 0;
+    animation: fadeInUp 0.8s ease forwards;
+  }
+
+  .section:nth-child(2) { animation-delay: 0.3s; }
+  .section:nth-child(3) { animation-delay: 0.6s; }
+  .section:nth-child(4) { animation-delay: 0.9s; }
+  .section:nth-child(5) { animation-delay: 1.2s; }
+
+  .section-title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+
+  .section-title .num {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--cyan);
+    color: var(--bg);
+    font-size: 14px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .section-title h2 {
+    font-size: 18px;
+    font-weight: 500;
+    color: var(--cyan);
+  }
+
+  /* Flow Diagram */
+  .flow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: stretch;
+    justify-content: center;
+    margin-bottom: 30px;
+  }
+
+  .flow-node {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 20px;
+    min-width: 160px;
+    max-width: 220px;
+    text-align: center;
+    position: relative;
+    opacity: 0;
+    transform: translateY(20px);
+  }
+
+  .flow-node.animate {
+    animation: nodeAppear 0.5s ease forwards;
+  }
+
+  .flow-node .label {
+    font-size: 11px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 6px;
+  }
+
+  .flow-node .value {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--text);
+    word-break: break-all;
+  }
+
+  .flow-node.cyan { border-color: var(--cyan); }
+  .flow-node.cyan .value { color: var(--cyan); }
+  .flow-node.amber { border-color: var(--amber); }
+  .flow-node.amber .value { color: var(--amber); }
+  .flow-node.green { border-color: var(--green); }
+  .flow-node.green .value { color: var(--green); }
+  .flow-node.red { border-color: var(--red); }
+  .flow-node.red .value { color: var(--red); }
+  .flow-node.purple { border-color: var(--purple); }
+  .flow-node.purple .value { color: var(--purple); }
+
+  .flow-arrow {
+    display: flex;
+    align-items: center;
+    color: var(--text-dim);
+    font-size: 20px;
+    opacity: 0;
+    min-width: 30px;
+    justify-content: center;
+  }
+
+  .flow-arrow.animate {
+    animation: arrowAppear 0.3s ease forwards;
+  }
+
+  /* XOR Visual */
+  .xor-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 20px;
+    margin-top: 20px;
+  }
+
+  .xor-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px;
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+
+  .xor-card.animate {
+    animation: slideIn 0.5s ease forwards;
+  }
+
+  .xor-char {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+    font-size: 14px;
+  }
+
+  .xor-char .char-input {
+    color: var(--cyan);
+    font-weight: 700;
+    min-width: 40px;
+  }
+
+  .xor-char .ascii {
+    color: var(--text-dim);
+    font-size: 12px;
+    min-width: 40px;
+  }
+
+  .xor-char .op {
+    color: var(--amber);
+    font-weight: 700;
+  }
+
+  .xor-char .result {
+    color: var(--green);
+    font-weight: 700;
+    min-width: 40px;
+  }
+
+  /* Typing effect */
+  .typewriter {
+    overflow: hidden;
+    white-space: nowrap;
+    border-right: 2px solid var(--cyan);
+    width: 0;
+  }
+
+  .typewriter.animate {
+    animation: typing 2s steps(32) forwards, blink 0.75s step-end infinite;
+  }
+
+  /* Machine code display */
+  .code-display {
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px;
+    margin: 20px 0;
+    font-size: 16px;
+    line-height: 2;
+    letter-spacing: 2px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .code-display::before {
+    content: '';
+    position: absolute;
+    top: 0; left: -100%;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(0,229,255,0.05), transparent);
+    animation: scan 3s linear infinite;
+  }
+
+  .code-display .line {
+    opacity: 0;
+  }
+
+  .code-display .line.animate {
+    animation: lineAppear 0.3s ease forwards;
+  }
+
+  .code-display .highlight {
+    color: var(--cyan);
+    font-weight: 700;
+  }
+
+  .code-display .dim {
+    color: var(--text-dim);
+  }
+
+  .code-display .key {
+    color: var(--green);
+    font-weight: 700;
+  }
+
+  /* Result box */
+  .result-box {
+    background: linear-gradient(135deg, rgba(0,230,118,0.1), rgba(0,229,255,0.05));
+    border: 2px solid var(--green);
+    border-radius: 12px;
+    padding: 24px 32px;
+    text-align: center;
+    margin-top: 30px;
+    opacity: 0;
+    transform: scale(0.9);
+  }
+
+  .result-box.animate {
+    animation: resultPop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  }
+
+  .result-box .result-label {
+    font-size: 13px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    margin-bottom: 8px;
+  }
+
+  .result-box .result-value {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--green);
+    letter-spacing: 3px;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .result-box .result-desc {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-top: 8px;
+  }
+
+  /* Security assessment */
+  .vuln-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 16px;
+  }
+
+  .vuln-table th,
+  .vuln-table td {
+    padding: 12px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+
+  .vuln-table th {
+    color: var(--text-dim);
+    font-weight: 400;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    font-size: 11px;
+  }
+
+  .vuln-table tr {
+    opacity: 0;
+  }
+
+  .vuln-table tr.animate {
+    animation: rowAppear 0.4s ease forwards;
+  }
+
+  .severity-high { color: var(--red); font-weight: 700; }
+  .severity-medium { color: var(--amber); font-weight: 700; }
+  .severity-low { color: var(--green); font-weight: 700; }
+
+  /* Stage controls */
+  .stage-nav {
+    position: fixed;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 12px;
+    z-index: 100;
+    background: rgba(17, 24, 39, 0.9);
+    padding: 10px 20px;
+    border-radius: 30px;
+    border: 1px solid var(--border);
+    backdrop-filter: blur(10px);
+  }
+
+  .stage-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    padding: 8px 16px;
+    border-radius: 20px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    transition: all 0.3s ease;
+  }
+
+  .stage-btn:hover {
+    border-color: var(--cyan);
+    color: var(--cyan);
+  }
+
+  .stage-btn.active {
+    background: var(--cyan);
+    color: var(--bg);
+    border-color: var(--cyan);
+    font-weight: 700;
+  }
+
+  /* Animations */
+  @keyframes fadeInUp {
+    from { opacity: 0; transform: translateY(30px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes nodeAppear {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes arrowAppear {
+    from { opacity: 0; transform: scale(0.5); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(-20px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes typing {
+    from { width: 0; }
+    to { width: 100%; }
+  }
+
+  @keyframes blink {
+    50% { border-color: transparent; }
+  }
+
+  @keyframes scan {
+    from { left: -100%; }
+    to { left: 100%; }
+  }
+
+  @keyframes lineAppear {
+    from { opacity: 0; transform: translateX(-10px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes resultPop {
+    from { opacity: 0; transform: scale(0.9); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
+  @keyframes rowAppear {
+    from { opacity: 0; transform: translateX(-10px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+
+  @keyframes glow {
+    0%, 100% { box-shadow: 0 0 5px rgba(0,229,255,0.3); }
+    50% { box-shadow: 0 0 20px rgba(0,229,255,0.6); }
+  }
+
+  .glow { animation: glow 2s ease-in-out infinite; }
+
+  /* Separator */
+  .sep {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--border), transparent);
+    margin: 40px 0;
+  }
+
+  /* Progress indicator */
+  .progress {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 2px;
+    background: var(--cyan);
+    z-index: 1000;
+    transition: width 0.3s ease;
+  }
+
+  /* Hidden initially */
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<div class="progress" id="progress"></div>
+
+<div class="container">
+
+  <!-- Header -->
+  <div class="header" id="header">
+    <h1>▸ 机器码与激活码分析</h1>
+    <div class="subtitle">微锐计算机终端保密检查工具 v1.5 · 单机检查_2.exe</div>
+    <div class="badge">MD5: d9c0ce4f42a2f3c1cc9e13ec9e0e2edb</div>
+  </div>
+
+  <!-- Stage 1: Binary Info -->
+  <div class="section" id="stage1">
+    <div class="section-title">
+      <div class="num">1</div>
+      <h2>目标文件信息</h2>
+    </div>
+    <div class="flow" id="flow1">
+      <div class="flow-node cyan" data-delay="0">
+        <div class="label">类型</div>
+        <div class="value">.NET Framework</div>
+      </div>
+      <div class="flow-node" data-delay="200">
+        <div class="label">CLR</div>
+        <div class="value">mscoree v4.0</div>
+      </div>
+      <div class="flow-node amber" data-delay="400">
+        <div class="label">大小</div>
+        <div class="value">0xFF600</div>
+      </div>
+      <div class="flow-node red" data-delay="600">
+        <div class="label">保护</div>
+        <div class="value">混淆器保护</div>
+      </div>
+      <div class="flow-node purple" data-delay="800">
+        <div class="label">SHA256</div>
+        <div class="value" style="font-size:10px;">ab3ca09f...13b2fca4f5</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sep"></div>
+
+  <!-- Stage 2: Machine Code Generation -->
+  <div class="section" id="stage2">
+    <div class="section-title">
+      <div class="num">2</div>
+      <h2>机器码生成流程 · GetMachineCode()</h2>
+    </div>
+
+    <div class="flow" id="flow2">
+      <div class="flow-node cyan" data-delay="0">
+        <div class="label">CPU ID</div>
+        <div class="value">BFEBFBFF000306A9</div>
+      </div>
+      <div class="flow-node" data-delay="150">
+        <div class="label" style="color:var(--text-dim)">+</div>
+        <div class="value" style="font-size:20px;">⊕</div>
+      </div>
+      <div class="flow-node amber" data-delay="300">
+        <div class="label">硬盘序列号</div>
+        <div class="value">WD-WCC1T0591386</div>
+      </div>
+      <div class="flow-node" data-delay="450">
+        <div class="label" style="color:var(--text-dim)">+</div>
+        <div class="value" style="font-size:20px;">⊕</div>
+      </div>
+      <div class="flow-node purple" data-delay="600">
+        <div class="label">MAC 地址</div>
+        <div class="value">00:1A:2B:3C:4D:5E</div>
+      </div>
+    </div>
+
+    <div class="flow" id="flow2b">
+      <div class="flow-node" data-delay="800" style="min-width:400px;">
+        <div class="label">拼接原始字符串</div>
+        <div class="value" style="font-size:11px; color:var(--text-dim);">
+          BFEBFBFF000306A9 + WD-WCC1T0591386 + 00:1A:2B:3C:4D:5E
+        </div>
+      </div>
+    </div>
+
+    <div class="flow" id="flow2c">
+      <div class="flow-node green" data-delay="1000" style="min-width:300px;">
+        <div class="label">MD5 哈希</div>
+        <div class="value" style="font-size:14px;">
+          MD5CryptoServiceProvider.ComputeHash()
+        </div>
+      </div>
+    </div>
+
+    <div class="code-display" id="codeDisplay1">
+      <div class="line dim" data-delay="1200">// C# 反编译伪代码</div>
+      <div class="line" data-delay="1300"><span class="highlight">string</span> raw = cpuId + diskId + mac;</div>
+      <div class="line" data-delay="1400"><span class="highlight">MD5CryptoServiceProvider</span> md5 = <span class="highlight">new</span>();</div>
+      <div class="line" data-delay="1500"><span class="highlight">byte[]</span> hash = md5.<span class="highlight">ComputeHash</span>(</div>
+      <div class="line" data-delay="1600">    Encoding.Default.<span class="highlight">GetBytes</span>(raw));</div>
+      <div class="line" data-delay="1700"><span class="highlight">return</span> hash → <span class="key">十六进制字符串</span>;</div>
+    </div>
+  </div>
+
+  <div class="sep"></div>
+
+  <!-- Stage 3: bj() Algorithm -->
+  <div class="section" id="stage3">
+    <div class="section-title">
+      <div class="num">3</div>
+      <h2>激活码算法 · bj() 核心逻辑</h2>
+    </div>
+
+    <div class="flow" id="flow3">
+      <div class="flow-node cyan glow" data-delay="0">
+        <div class="label">机器码输入</div>
+        <div class="value">MAAA2HKMAV</div>
+      </div>
+      <div class="flow-arrow" data-delay="300">→</div>
+      <div class="flow-node amber" data-delay="400">
+        <div class="label">截取 [-9:-1]</div>
+        <div class="value">AAA2HKMA</div>
+      </div>
+      <div class="flow-arrow" data-delay="600">→</div>
+      <div class="flow-node red" data-delay="700">
+        <div class="label">XOR 每字符</div>
+        <div class="value">^ 'o' (111)</div>
+      </div>
+      <div class="flow-arrow" data-delay="900">→</div>
+      <div class="flow-node green glow" data-delay="1000">
+        <div class="label">激活码</div>
+        <div class="value" id="activationCode">4646469339363446</div>
+      </div>
+    </div>
+
+    <div class="xor-grid" id="xorGrid">
+      <!-- XOR details for each char -->
+    </div>
+
+    <div class="code-display" id="codeDisplay2" style="margin-top:24px;">
+      <div class="line dim" data-delay="200">// bj() 核心算法</div>
+      <div class="line" data-delay="300"><span class="highlight">string</span> text = machineCode.<span class="highlight">Substring</span>(length - 9, 8);</div>
+      <div class="line" data-delay="400"><span class="highlight">for</span> (<span class="highlight">int</span> i = 0; i < text.Length; i++)</div>
+      <div class="line" data-delay="500">{</div>
+      <div class="line" data-delay="600">    <span class="highlight">int</span> xor = (<span class="highlight">int</span>)text[i] <span class="key">^</span> (<span class="highlight">int</span>)<span class="amber">'o'</span>;  <span class="dim">// 0x6F = 111</span></div>
+      <div class="line" data-delay="700">    sb.<span class="highlight">Append</span>(xor.<span class="highlight">ToString</span>());</div>
+      <div class="line" data-delay="800">}</div>
+    </div>
+  </div>
+
+  <div class="sep"></div>
+
+  <!-- Stage 4: Verification Flow -->
+  <div class="section" id="stage4">
+    <div class="section-title">
+      <div class="num">4</div>
+      <h2>激活验证流程 · btn_Active_Click</h2>
+    </div>
+
+    <div class="code-display" id="codeDisplay3">
+      <div class="line dim" data-delay="0">// 激活码验证流程</div>
+      <div class="line" data-delay="200"><span class="amber">1.</span> 读取输入: machineCode + activeCode</div>
+      <div class="line" data-delay="400"><span class="amber">2.</span> 验证格式: Regex.<span class="highlight">IsMatch</span>(纯数字检查)</div>
+      <div class="line" data-delay="600"><span class="amber">3.</span> 计算期望: expectedKey = <span class="key">bj</span>(machineCode)</div>
+      <div class="line" data-delay="800"><span class="amber">4.</span> 比对: activeCode <span class="key">==</span> expectedKey</div>
+      <div class="line" data-delay="1000"><span class="amber">5.</span> 成功 → endDate = Now.<span class="highlight">AddDays</span>(activeCode)</div>
+      <div class="line" data-delay="1200"><span class="amber">6.</span> 加密存储 → <span class="highlight">EncryptDES</span>(endDate)</div>
+      <div class="line" data-delay="1400"><span class="amber">7.</span> 写入 CDKEY 文件 → 激活完成</div>
+    </div>
+
+    <div class="result-box" id="resultBox">
+      <div class="result-label">计算结果</div>
+      <div class="result-value" id="finalResult"></div>
+      <div class="result-desc">机器码 "MAAA2HKMAV" → 激活码 "4646469339363446"</div>
+    </div>
+  </div>
+
+  <div class="sep"></div>
+
+  <!-- Stage 5: Security Assessment -->
+  <div class="section" id="stage5">
+    <div class="section-title">
+      <div class="num">5</div>
+      <h2>安全性评估</h2>
+    </div>
+
+    <table class="vuln-table" id="vulnTable">
+      <thead>
+        <tr>
+          <th>漏洞</th>
+          <th>严重程度</th>
+          <th>说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr data-delay="200">
+          <td>激活码算法过于简单</td>
+          <td class="severity-high">● 高</td>
+          <td>仅使用 XOR 运算，无密钥保护</td>
+        </tr>
+        <tr data-delay="400">
+          <td>算法可逆</td>
+          <td class="severity-high">● 高</td>
+          <td>已知激活码可反推机器码子串</td>
+        </tr>
+        <tr data-delay="600">
+          <td>无时间戳保护</td>
+          <td class="severity-medium">● 中</td>
+          <td>同一机器码始终产生相同激活码</td>
+        </tr>
+        <tr data-delay="800">
+          <td>加密密钥硬编码</td>
+          <td class="severity-medium">● 中</td>
+          <td>DES 密钥存储在二进制中</td>
+        </tr>
+        <tr data-delay="1000">
+          <td>激活码纯数字格式</td>
+          <td class="severity-low">● 低</td>
+          <td>格式固定，易于暴力枚举</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="code-display" id="codeDisplay4" style="margin-top:24px;">
+      <div class="line dim" data-delay="1200">// XOR 的自反性弱点</div>
+      <div class="line" data-delay="1400"><span class="key">正向:</span> 激活码 = 拼接(每个字符 <span class="highlight">XOR</span> 111)</div>
+      <div class="line" data-delay="1600"><span class="key">反向:</span> 字符[i] = int(激活码段[i]) <span class="highlight">XOR</span> 111</div>
+      <div class="line" data-delay="1800"><span class="amber">原理:</span> (A ⊕ B) ⊕ B = A  →  <span class="red">完全可逆</span></div>
+    </div>
+  </div>
+
+  <div class="sep"></div>
+
+  <!-- Stage 6: Python Script Verification -->
+  <div class="section" id="stage6">
+    <div class="section-title">
+      <div class="num">6</div>
+      <h2>Keygen 脚本验证 · keygen_Crack.py</h2>
+    </div>
+
+    <div class="code-display" id="codeDisplay5">
+      <div class="line dim" data-delay="0"># keygen_Crack.py — 正确实现 bj() 算法</div>
+      <div class="line" data-delay="200"><span class="highlight">def</span> <span class="key">generate_key</span>(machine_code):</div>
+      <div class="line" data-delay="400">    text = machine_code[<span class="amber">-9</span>:<span class="amber">-1</span>]  <span class="dim"># 截取8字符</span></div>
+      <div class="line" data-delay="600">    key = <span class="green">""</span></div>
+      <div class="line" data-delay="800">    <span class="highlight">for</span> c <span class="highlight">in</span> text:</div>
+      <div class="line" data-delay="1000">        key += <span class="highlight">str</span>(<span class="highlight">ord</span>(c) <span class="key">^</span> <span class="highlight">ord</span>(<span class="amber">'o'</span>))</div>
+      <div class="line" data-delay="1200">    <span class="highlight">return</span> key</div>
+      <div class="line dim" data-delay="1400">    </div>
+      <div class="line" data-delay="1600"><span class="highlight">print</span>(generate_key(<span class="green">"MAAA2HKMAV"</span>))</div>
+      <div class="line key" data-delay="1800"># → "4646469339363446"</div>
+    </div>
+
+    <div class="flow" id="flow6" style="margin-top:24px;">
+      <div class="flow-node green" data-delay="2000" style="min-width:300px;">
+        <div class="label">脚本验证结果</div>
+        <div class="value">✅ 与 C# bj() 算法完全一致</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Stage Navigation -->
+<div class="stage-nav">
+  <button class="stage-btn active" onclick="scrollToStage('header')">概览</button>
+  <button class="stage-btn" onclick="scrollToStage('stage1')">文件</button>
+  <button class="stage-btn" onclick="scrollToStage('stage2')">机器码</button>
+  <button class="stage-btn" onclick="scrollToStage('stage3')">XOR</button>
+  <button class="stage-btn" onclick="scrollToStage('stage4')">验证</button>
+  <button class="stage-btn" onclick="scrollToStage('stage5')">安全</button>
+  <button class="stage-btn" onclick="scrollToStage('stage6')">脚本</button>
+</div>
+
+<script>
+  // XOR calculation data
+  const xorData = [
+    { char: 'A', ascii: 65, xor: 65 ^ 111, result: (65 ^ 111).toString() },
+    { char: 'A', ascii: 65, xor: 65 ^ 111, result: (65 ^ 111).toString() },
+    { char: 'A', ascii: 65, xor: 65 ^ 111, result: (65 ^ 111).toString() },
+    { char: '2', ascii: 50, xor: 50 ^ 111, result: (50 ^ 111).toString() },
+    { char: 'H', ascii: 72, xor: 72 ^ 111, result: (72 ^ 111).toString() },
+    { char: 'K', ascii: 75, xor: 75 ^ 111, result: (75 ^ 111).toString() },
+    { char: 'M', ascii: 77, xor: 77 ^ 111, result: (77 ^ 111).toString() },
+    { char: 'A', ascii: 65, xor: 65 ^ 111, result: (65 ^ 111).toString() },
+  ];
+
+  // Build XOR grid
+  const xorGrid = document.getElementById('xorGrid');
+  xorData.forEach((d, i) => {
+    const card = document.createElement('div');
+    card.className = 'xor-card';
+    card.setAttribute('data-delay', (i * 100 + 500).toString());
+    card.innerHTML = `
+      <div class="xor-char">
+        <span class="char-input">'${d.char}'</span>
+        <span class="ascii">${d.ascii}</span>
+        <span class="op">⊕</span>
+        <span class="ascii">'o' (111)</span>
+        <span style="margin-left:auto;">=</span>
+        <span class="result">${d.result}</span>
+      </div>
+    `;
+    xorGrid.appendChild(card);
+  });
+
+  // Set final result
+  document.getElementById('finalResult').textContent = '4646469339363446';
+
+  // Intersection Observer for animations
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        const el = entry.target;
+        const delay = parseInt(el.getAttribute('data-delay') || '0');
+        setTimeout(() => {
+          el.classList.add('animate');
+        }, delay);
+      }
+    });
+  }, { threshold: 0.2 });
+
+  // Observe all animatable elements
+  document.querySelectorAll('.flow-node, .flow-arrow, .xor-card, .code-display .line, .vuln-table tbody tr, .result-box').forEach(el => {
+    observer.observe(el);
+  });
+
+  // Progress bar
+  window.addEventListener('scroll', () => {
+    const scrolled = window.scrollY;
+    const total = document.documentElement.scrollHeight - window.innerHeight;
+    const progress = Math.min((scrolled / total) * 100, 100);
+    document.getElementById('progress').style.width = progress + '%';
+
+    // Update active nav button
+    const sections = ['header', 'stage1', 'stage2', 'stage3', 'stage4', 'stage5', 'stage6'];
+    const buttons = document.querySelectorAll('.stage-btn');
+    let activeIdx = 0;
+    sections.forEach((id, i) => {
+      const el = document.getElementById(id);
+      if (el && el.getBoundingClientRect().top < window.innerHeight * 0.5) {
+        activeIdx = i;
+      }
+    });
+    buttons.forEach((btn, i) => {
+      btn.classList.toggle('active', i === activeIdx);
+    });
+  });
+
+  function scrollToStage(id) {
+    document.getElementById(id).scrollIntoView({ behavior: 'smooth' });
+  }
+</script>
+
+</body>
+</html>

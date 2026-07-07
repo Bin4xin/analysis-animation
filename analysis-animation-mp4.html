@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>机器码与激活码分析动画</title>
+<script src="libs/react.production.min.js"></script>
+<script src="libs/react-dom.production.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
+  body { margin: 0; background: #000; font-family: 'JetBrains Mono', 'Noto Sans SC', monospace; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(function() {
+  "use strict";
+  const h = React.createElement;
+  const { createContext, useContext, useState, useEffect, useRef, useCallback } = React;
+
+  // ── Animations Engine (inline) ──
+  const TimeContext = createContext({ time: 0, duration: 10, playing: false });
+  const SpriteContext = createContext(null);
+
+  const Easing = {
+    linear: function(t) { return t; },
+    easeIn: function(t) { return t * t; },
+    easeOut: function(t) { return 1 - (1 - t) * (1 - t); },
+    easeInOut: function(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; },
+    expoOut: function(t) { return t === 1 ? 1 : 1 - Math.pow(2, -10 * t); },
+    overshoot: function(t) { var c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); },
+    spring: function(t) { var c = (2 * Math.PI) / 3; return t === 0 ? 0 : t === 1 ? 1 : Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c) + 1; },
+  };
+
+  function interpolate(t, input, output, easing) {
+    var inStart = input[0], inEnd = input[1];
+    var outStart = output[0], outEnd = output[1];
+    if (t <= inStart) return outStart;
+    if (t >= inEnd) return outEnd;
+    var progress = (t - inStart) / (inEnd - inStart);
+    if (easing) progress = easing(progress);
+    return outStart + (outEnd - outStart) * progress;
+  }
+
+  function useTime() { return useContext(TimeContext).time; }
+  function useSprite() { var s = useContext(SpriteContext); return s || { t: 0, elapsed: 0, duration: 0 }; }
+
+  // ── Stage Component ──
+  var stageStyles = {
+    wrapper: { position: 'fixed', inset: 0, background: '#000', display: 'flex', flexDirection: 'column' },
+    stageHolder: { flex: 1, position: 'relative', overflow: 'hidden' },
+    canvas: { position: 'absolute', top: '50%', left: '50%', transformOrigin: 'center center', overflow: 'hidden' },
+    controls: { position: 'fixed', bottom: 0, left: 0, right: 0, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(10px)', padding: '10px 20px', display: 'flex', alignItems: 'center', gap: 14, color: '#fff', fontSize: 12, zIndex: 100 },
+    button: { background: 'none', border: '1px solid rgba(255,255,255,0.3)', color: '#fff', padding: '5px 12px', borderRadius: 4, cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' },
+    timeDisplay: { fontFamily: 'ui-monospace, monospace', fontVariantNumeric: 'tabular-nums', minWidth: 90 },
+    scrubber: { flex: 1, height: 4, background: 'rgba(255,255,255,0.2)', borderRadius: 2, position: 'relative', cursor: 'pointer' },
+    scrubberFill: { position: 'absolute', top: 0, left: 0, height: '100%', background: '#00e5ff', borderRadius: 2, pointerEvents: 'none' },
+    scrubberHandle: { position: 'absolute', top: '50%', width: 12, height: 12, background: '#00e5ff', borderRadius: '50%', transform: 'translate(-50%, -50%)', pointerEvents: 'none' },
+  };
+
+  function Stage(props) {
+    var duration = props.duration || 10, width = props.width || 1920, height = props.height || 1080;
+    var loop = props.loop !== false, children = props.children, bgColor = props.bgColor || '#0a0e17';
+
+    var timeState = useState(0), time = timeState[0], setTime = timeState[1];
+    var playingState = useState(true), playing = playingState[0], setPlaying = playingState[1];
+    var scaleState = useState(1), scale = scaleState[0], setScale = scaleState[1];
+    var rafRef = useRef(null);
+    var effectiveLoop = (typeof window !== 'undefined' && window.__recording) ? false : loop;
+
+    useEffect(function() {
+      function updateScale() { var vw = window.innerWidth, vh = window.innerHeight - 50; setScale(Math.min(vw / width, vh / height)); }
+      updateScale(); window.addEventListener('resize', updateScale);
+      return function() { window.removeEventListener('resize', updateScale); };
+    }, [width, height]);
+
+    useEffect(function() {
+      if (typeof window !== 'undefined' && window.__seekRender) { window.__ready = true; window.__seek = function(t) { setTime(Math.min(t, duration - 0.001)); }; return; }
+      if (!playing) return;
+      var cancelled = false, last = null;
+      function tick(now) {
+        if (cancelled) return;
+        if (last === null) { last = now; if (typeof window !== 'undefined') window.__ready = true; }
+        var delta = (now - last) / 1000; last = now;
+        setTime(function(prev) { var next = prev + delta; if (next >= duration) return effectiveLoop ? 0 : duration - 0.001; return next; });
+        rafRef.current = requestAnimationFrame(tick);
+      }
+      var go = function() { if (!cancelled) rafRef.current = requestAnimationFrame(tick); };
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(go); else go();
+      return function() { cancelled = true; cancelAnimationFrame(rafRef.current); };
+    }, [playing, duration, effectiveLoop]);
+
+    var handleScrub = useCallback(function(e) { var r = e.currentTarget.getBoundingClientRect(); setTime(Math.max(0, Math.min(duration, ((e.clientX - r.left) / r.width) * duration))); }, [duration]);
+    var handleSeek = useCallback(function(e) { handleScrub(e); setPlaying(false); }, [handleScrub]);
+    var progress = time / duration;
+
+    return h(TimeContext.Provider, { value: { time: time, duration: duration, playing: playing, setPlaying: setPlaying, setTime: setTime } },
+      h('div', { style: stageStyles.wrapper },
+        h('div', { style: stageStyles.stageHolder },
+          h('div', { style: Object.assign({}, stageStyles.canvas, { width: width, height: height, background: bgColor, transform: 'translate(-50%,-50%) scale(' + scale + ')' }) }, children)
+        ),
+        h('div', { style: stageStyles.controls },
+          h('button', { style: stageStyles.button, onClick: function() { setPlaying(function(p) { return !p; }); } }, playing ? '⏸' : '▶'),
+          h('button', { style: stageStyles.button, onClick: function() { setTime(0); } }, '⏮'),
+          h('div', { style: stageStyles.timeDisplay }, time.toFixed(1) + 's / ' + duration.toFixed(1) + 's'),
+          h('div', { style: stageStyles.scrubber, onMouseDown: handleSeek },
+            h('div', { style: Object.assign({}, stageStyles.scrubberFill, { width: (progress * 100) + '%' }) }),
+            h('div', { style: Object.assign({}, stageStyles.scrubberHandle, { left: (progress * 100) + '%' }) })
+          )
+        )
+      )
+    );
+  }
+
+  function Sprite(props) {
+    var start = props.start || 0, end = props.end, children = props.children, style = props.style;
+    var ctx = useContext(TimeContext), time = ctx.time;
+    var actualEnd = end == null ? Infinity : end;
+    if (time < start || time >= actualEnd) return null;
+    var duration = actualEnd - start, elapsed = time - start;
+    var t = duration === 0 ? 1 : Math.max(0, Math.min(1, elapsed / duration));
+    return h(SpriteContext.Provider, { value: { t: t, elapsed: elapsed, duration: duration, start: start, end: actualEnd } },
+      h('div', { style: Object.assign({ position: 'absolute', inset: 0 }, style) }, children)
+    );
+  }
+
+  // ── Colors ──
+  var C = { bg: '#0a0e17', card: '#111827', cyan: '#00e5ff', amber: '#ffab00', red: '#ff1744', green: '#00e676', purple: '#b388ff', text: '#e0e0e0', dim: '#607d8b', border: '#1e293b' };
+
+  var gridBgStyle = {
+    position: 'absolute', inset: 0,
+    backgroundImage: 'linear-gradient(rgba(0,229,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(0,229,255,0.03) 1px, transparent 1px)',
+    backgroundSize: '50px 50px'
+  };
+
+  function scanLineStyle(t) {
+    return { position: 'absolute', top: 0, left: 0, width: '100%', height: 2, background: 'linear-gradient(90deg, transparent, ' + C.cyan + '40, transparent)', opacity: 0.6, transform: 'translateY(' + ((t * 100) % 100 * 10.8) + 'px)' };
+  }
+
+  function nodeStyle(color) {
+    color = color || C.border;
+    return { background: C.card, border: '1px solid ' + color, borderRadius: 10, padding: '14px 22px', textAlign: 'center', minWidth: 150 };
+  }
+
+  var labelS = { fontSize: 11, color: C.dim, textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 5 };
+  function valueS(color) { return { fontSize: 16, fontWeight: 600, color: color || C.text, fontFamily: "'JetBrains Mono', monospace", letterSpacing: 1 }; }
+
+  // ── Helper: section title ──
+  function sectionNum(n, title, color) {
+    return h('div', { style: { display: 'flex', alignItems: 'center', gap: 14 } },
+      h('div', { style: { width: 36, height: 36, borderRadius: '50%', background: color || C.cyan, color: C.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, fontWeight: 700 } }, n),
+      h('span', { style: { fontSize: 22, fontWeight: 500, color: color || C.cyan, letterSpacing: 1 } }, title)
+    );
+  }
+
+  // ── Scene 1: Title ──
+  function TitleScene() {
+    var t = useSprite().t;
+    var titleOp = interpolate(t, [0, 0.15], [0, 1], Easing.expoOut);
+    var titleY = interpolate(t, [0, 0.15], [50, 0], Easing.expoOut);
+    var subOp = interpolate(t, [0.1, 0.25], [0, 1], Easing.easeOut);
+    var badgeOp = interpolate(t, [0.2, 0.35], [0, 1], Easing.easeOut);
+
+    return h('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' } },
+      h('div', { style: gridBgStyle }),
+      h('div', { style: scanLineStyle(t) }),
+      h('div', { style: { opacity: titleOp, transform: 'translateY(' + titleY + 'px)', textAlign: 'center', position: 'relative', zIndex: 1 } },
+        h('div', { style: { fontSize: 56, fontWeight: 700, color: C.cyan, letterSpacing: 4, lineHeight: 1.2 } }, '\u25B8 \u673A\u5668\u7801\u4E0E\u6FC0\u6D3B\u7801\u5206\u6790'),
+        h('div', { style: { fontSize: 20, color: C.dim, fontWeight: 300, marginTop: 16, opacity: subOp, letterSpacing: 2 } }, '\u5FAE\u9510\u8BA1\u7B97\u673A\u7EC8\u7AEF\u4FDD\u5BC6\u68C0\u67E5\u5DE5\u5177 v1.5 \u00B7 \u5355\u673A\u68C0\u67E5_2.exe'),
+        h('div', { style: { marginTop: 20, opacity: badgeOp } },
+          h('span', { style: { border: '1px solid ' + C.amber, color: C.amber, padding: '5px 16px', borderRadius: 6, fontSize: 13, letterSpacing: 1 } }, 'MD5: d9c0ce4f42a2f3c1cc9e13ec9e0e2edb')
+        ),
+        h('div', { style: { marginTop: 24, opacity: badgeOp } },
+          h('span', { style: { border: '1px solid ' + C.dim, color: C.dim, padding: '4px 12px', borderRadius: 6, fontSize: 11, letterSpacing: 1 } }, '.NET Framework \u00B7 C#/WPF \u00B7 \u6DF7\u6DC6\u5668\u4FDD\u62A4')
+        )
+      )
+    );
+  }
+
+  // ── Scene 2: Machine Code Generation ──
+  function MachineCodeScene() {
+    var t = useSprite().t;
+    var items = [
+      { label: 'CPU ID', value: 'BFEBFBFF000306A9', color: C.cyan, delay: 0 },
+      { label: '\u786C\u76D8\u5E8F\u5217\u53F7', value: 'WD-WCC1T0591386', color: C.amber, delay: 0.12 },
+      { label: 'MAC \u5730\u5740', value: '00:1A:2B:3C:4D:5E', color: C.purple, delay: 0.24 }
+    ];
+    var plus1Op = interpolate(t, [0.08, 0.14], [0, 1], Easing.easeOut);
+    var plus2Op = interpolate(t, [0.20, 0.26], [0, 1], Easing.easeOut);
+    var concatOp = interpolate(t, [0.30, 0.42], [0, 1], Easing.easeOut);
+    var concatY = interpolate(t, [0.30, 0.42], [20, 0], Easing.easeOut);
+    var md5Op = interpolate(t, [0.48, 0.60], [0, 1], Easing.easeOut);
+    var arrowOp = interpolate(t, [0.65, 0.72], [0, 1], Easing.easeOut);
+    var resultOp = interpolate(t, [0.72, 0.85], [0, 1], Easing.overshoot);
+    var resultScale = interpolate(t, [0.72, 0.85], [0.8, 1], Easing.overshoot);
+    var codeOp = interpolate(t, [0.55, 0.65], [0, 1], Easing.easeOut);
+
+    var children = items.map(function(item, i) {
+      var op = interpolate(t, [item.delay, item.delay + 0.1], [0, 1], Easing.expoOut);
+      var y = interpolate(t, [item.delay, item.delay + 0.1], [30, 0], Easing.expoOut);
+      var els = [];
+      if (i > 0) els.push(h('div', { key: 'p' + i, style: { opacity: i === 1 ? plus1Op : plus2Op, fontSize: 22, color: C.dim, fontWeight: 300, margin: '0 4px' } }, '+'));
+      els.push(h('div', { key: 'n' + i, style: Object.assign({}, nodeStyle(item.color), { opacity: op, transform: 'translateY(' + y + 'px)' }) },
+        h('div', { style: labelS }, item.label),
+        h('div', { style: valueS(item.color) }, item.value)
+      ));
+      return els;
+    });
+
+    return h('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 60 } },
+      h('div', { style: gridBgStyle }),
+      h('div', { style: scanLineStyle(t) }),
+      h('div', { style: { opacity: interpolate(t, [0, 0.08], [0, 1], Easing.easeOut), marginBottom: 40, position: 'relative', zIndex: 1 } }, sectionNum('2', '\u673A\u5668\u7801\u751F\u6210 \u00B7 GetMachineCode()')),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 20, position: 'relative', zIndex: 1, marginBottom: 30 } }, children),
+      h('div', { style: Object.assign({}, nodeStyle(), { opacity: concatOp, transform: 'translateY(' + concatY + 'px)', minWidth: 600, marginBottom: 24, position: 'relative', zIndex: 1 }) },
+        h('div', { style: labelS }, '\u62FC\u63A5\u539F\u59CB\u5B57\u7B26\u4E32'),
+        h('div', { style: { fontSize: 12, color: C.dim, fontFamily: "'JetBrains Mono', monospace" } }, 'BFEBFBFF000306A9 + WD-WCC1T0591386 + 00:1A:2B:3C:4D:5E')
+      ),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 24, position: 'relative', zIndex: 1 } },
+        h('div', { style: Object.assign({}, nodeStyle(C.green), { opacity: md5Op, minWidth: 320 }) },
+          h('div', { style: labelS }, 'MD5 \u54C8\u5E0C'),
+          h('div', { style: { fontSize: 13, color: C.green, fontWeight: 500 } }, 'MD5CryptoServiceProvider.ComputeHash()')
+        ),
+        h('div', { style: { opacity: arrowOp, fontSize: 28, color: C.dim } }, '\u2192'),
+        h('div', { style: Object.assign({}, nodeStyle(C.cyan), { opacity: resultOp, transform: 'scale(' + resultScale + ')', minWidth: 260, boxShadow: '0 0 30px ' + C.cyan + '33' }) },
+          h('div', { style: labelS }, '\u673A\u5668\u7801'),
+          h('div', { style: Object.assign({}, valueS(C.cyan), { fontSize: 18, letterSpacing: 2 }) }, 'MAAA2HKMAV...')
+        )
+      ),
+      h('div', { style: { opacity: codeOp, marginTop: 24, background: '#0d1117', border: '1px solid ' + C.border, borderRadius: 8, padding: '12px 20px', position: 'relative', zIndex: 1, minWidth: 600, fontFamily: "'JetBrains Mono', monospace", fontSize: 13, lineHeight: 2, color: C.dim } },
+        h('span', { style: { color: C.cyan } }, 'string'), ' raw = cpuId + diskId + mac;',
+        h('br'),
+        h('span', { style: { color: C.cyan } }, 'byte[]'), ' hash = md5.', h('span', { style: { color: C.green } }, 'ComputeHash'), '(Encoding.Default.GetBytes(raw));'
+      )
+    );
+  }
+
+  // ── Scene 3: bj() Algorithm ──
+  function BjAlgoScene() {
+    var t = useSprite().t;
+    var xorData = [
+      { ch: 'A', a: 65 }, { ch: 'A', a: 65 }, { ch: 'A', a: 65 }, { ch: '2', a: 50 },
+      { ch: 'H', a: 72 }, { ch: 'K', a: 75 }, { ch: 'M', a: 77 }, { ch: 'A', a: 65 }
+    ];
+    var inputOp = interpolate(t, [0, 0.1], [0, 1], Easing.expoOut);
+    var arrow1Op = interpolate(t, [0.08, 0.13], [0, 1], Easing.easeOut);
+    var subOp = interpolate(t, [0.12, 0.22], [0, 1], Easing.expoOut);
+    var arrow2Op = interpolate(t, [0.20, 0.25], [0, 1], Easing.easeOut);
+    var xorTitleOp = interpolate(t, [0.24, 0.32], [0, 1], Easing.expoOut);
+    var codeOp = interpolate(t, [0.6, 0.72], [0, 1], Easing.easeOut);
+
+    var xorCards = xorData.map(function(d, i) {
+      var delay = 0.30 + i * 0.04;
+      var op = interpolate(t, [delay, delay + 0.06], [0, 1], Easing.expoOut);
+      var x = interpolate(t, [delay, delay + 0.06], [-20, 0], Easing.expoOut);
+      var xorResult = d.a ^ 111;
+      return h('div', { key: i, style: { opacity: op, transform: 'translateX(' + x + 'px)', background: C.card, border: '1px solid ' + C.border, borderRadius: 8, padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 } },
+        h('span', { style: { color: C.cyan, fontWeight: 700, minWidth: 18 } }, "'" + d.ch + "'"),
+        h('span', { style: { color: C.dim, fontSize: 11 } }, '' + d.a),
+        h('span', { style: { color: C.amber, fontWeight: 700 } }, '\u2295'),
+        h('span', { style: { color: C.dim, fontSize: 11 } }, '111'),
+        h('span', { style: { color: C.dim } }, '='),
+        h('span', { style: { color: C.green, fontWeight: 700, minWidth: 28 } }, '' + xorResult)
+      );
+    });
+
+    return h('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 50 } },
+      h('div', { style: gridBgStyle }),
+      h('div', { style: scanLineStyle(t) }),
+      h('div', { style: { opacity: interpolate(t, [0, 0.08], [0, 1], Easing.easeOut), marginBottom: 32, position: 'relative', zIndex: 1 } }, sectionNum('3', '\u6FC0\u6D3B\u7801\u7B97\u6CD5 \u00B7 bj() \u6838\u5FC3\u903B\u8F91')),
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 18, position: 'relative', zIndex: 1, marginBottom: 28 } },
+        h('div', { style: Object.assign({}, nodeStyle(C.cyan), { opacity: inputOp, boxShadow: '0 0 20px ' + C.cyan + '22' }) },
+          h('div', { style: labelS }, '\u673A\u5668\u7801'),
+          h('div', { style: valueS(C.cyan) }, 'MAAA2HKMAV')
+        ),
+        h('div', { style: { opacity: arrow1Op, fontSize: 24, color: C.dim } }, '\u2192'),
+        h('div', { style: Object.assign({}, nodeStyle(C.amber), { opacity: subOp }) },
+          h('div', { style: labelS }, '\u622A\u53D6 [-9:-1]'),
+          h('div', { style: valueS(C.amber) }, 'AAA2HKMA')
+        ),
+        h('div', { style: { opacity: arrow2Op, fontSize: 24, color: C.dim } }, '\u2192'),
+        h('div', { style: Object.assign({}, nodeStyle(C.red), { opacity: xorTitleOp }) },
+          h('div', { style: labelS }, 'XOR \u6BCF\u5B57\u7B26'),
+          h('div', { style: valueS(C.red) }, "^ 'o' (111)")
+        )
+      ),
+      h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, position: 'relative', zIndex: 1, marginBottom: 24, maxWidth: 900 } }, xorCards),
+      h('div', { style: { opacity: interpolate(t, [0.62, 0.72], [0, 1], Easing.overshoot), transform: 'scale(' + interpolate(t, [0.62, 0.72], [0.85, 1], Easing.overshoot) + ')', position: 'relative', zIndex: 1 } },
+        h('div', { style: { background: 'linear-gradient(135deg, ' + C.green + '15, ' + C.cyan + '08)', border: '2px solid ' + C.green, borderRadius: 14, padding: '18px 50px', textAlign: 'center' } },
+          h('div', { style: { fontSize: 12, color: C.dim, textTransform: 'uppercase', letterSpacing: 2, marginBottom: 6 } }, '\u6FC0\u6D3B\u7801'),
+          h('div', { style: { fontSize: 32, fontWeight: 700, color: C.green, letterSpacing: 4, fontFamily: "'JetBrains Mono', monospace" } }, '4646469339363446')
+        )
+      ),
+      h('div', { style: { opacity: codeOp, marginTop: 20, background: '#0d1117', border: '1px solid ' + C.border, borderRadius: 8, padding: '10px 20px', position: 'relative', zIndex: 1, minWidth: 700, fontFamily: "'JetBrains Mono', monospace", fontSize: 12, lineHeight: 1.8, color: C.dim } },
+        h('span', { style: { color: C.cyan } }, 'string'), ' text = machineCode.', h('span', { style: { color: C.cyan } }, 'Substring'), '(length - 9, 8);',
+        h('br'),
+        h('span', { style: { color: C.cyan } }, 'for'), ' (', h('span', { style: { color: C.cyan } }, 'int'), ' i = 0; i < text.Length; i++)',
+        h('br'),
+        '  sb.', h('span', { style: { color: C.cyan } }, 'Append'), '((', h('span', { style: { color: C.cyan } }, 'int'), ')text[i] ', h('span', { style: { color: C.green } }, '^'), ' (', h('span', { style: { color: C.cyan } }, 'int'), ')', h('span', { style: { color: C.amber } }, "'o'"), ');'
+      )
+    );
+  }
+
+  // ── Scene 4: Verification Flow ──
+  function VerificationScene() {
+    var t = useSprite().t;
+    var steps = [
+      '\u8BFB\u53D6\u8F93\u5165: machineCode + activeCode',
+      '\u9A8C\u8BC1\u683C\u5F0F: Regex.IsMatch(\u7EAF\u6570\u5B57)',
+      '\u8BA1\u7B97\u671F\u671B: expectedKey = bj(machineCode)',
+      '\u6BD4\u5BF9: activeCode == expectedKey',
+      '\u6210\u529F \u2192 endDate = Now.AddDays(activeCode)',
+      '\u52A0\u5BC6\u5B58\u50A8 \u2192 EncryptDES(endDate)',
+      '\u5199\u5165 CDKEY \u6587\u4EF6 \u2192 \u6FC0\u6D3B\u5B8C\u6210'
+    ];
+
+    var stepEls = steps.map(function(step, i) {
+      var delay = 0.08 + i * 0.1;
+      var op = interpolate(t, [delay, delay + 0.08], [0, 1], Easing.easeOut);
+      var x = interpolate(t, [delay, delay + 0.08], [-15, 0], Easing.easeOut);
+      var isActive = t >= delay + 0.05;
+      return h('div', { key: i, style: { opacity: op, transform: 'translateX(' + x + 'px)', fontSize: 14, lineHeight: 2.2, color: isActive ? C.text : C.dim, fontFamily: "'JetBrains Mono', monospace" } },
+        h('span', { style: { color: C.amber } }, (i + 1) + '. '), step
+      );
+    });
+
+    return h('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 60 } },
+      h('div', { style: gridBgStyle }),
+      h('div', { style: scanLineStyle(t) }),
+      h('div', { style: { opacity: interpolate(t, [0, 0.08], [0, 1], Easing.easeOut), marginBottom: 36, position: 'relative', zIndex: 1 } }, sectionNum('4', '\u6FC0\u6D3B\u9A8C\u8BC1\u6D41\u7A0B \u00B7 btn_Active_Click')),
+      h('div', { style: { background: '#0d1117', border: '1px solid ' + C.border, borderRadius: 12, padding: '24px 36px', position: 'relative', zIndex: 1, minWidth: 680 } },
+        h('div', { style: { fontSize: 11, color: C.dim, marginBottom: 12, letterSpacing: 1 } }, '// \u6FC0\u6D3B\u7801\u9A8C\u8BC1\u6D41\u7A0B'),
+        stepEls
+      ),
+      h('div', { style: { opacity: interpolate(t, [0.8, 0.95], [0, 1], Easing.overshoot), transform: 'scale(' + interpolate(t, [0.8, 0.95], [0.5, 1], Easing.overshoot) + ')', marginTop: 28, position: 'relative', zIndex: 1 } },
+        h('div', { style: { background: C.green + '18', border: '2px solid ' + C.green, borderRadius: 14, padding: '14px 40px', textAlign: 'center' } },
+          h('div', { style: { fontSize: 28, fontWeight: 700, color: C.green, letterSpacing: 3 } }, '\u2713 \u6FC0\u6D3B\u6210\u529F')
+        )
+      )
+    );
+  }
+
+  // ── Scene 5: Security + Python ──
+  function SecurityScene() {
+    var t = useSprite().t;
+    var vulns = [
+      { name: 'XOR \u7B97\u6CD5\u8FC7\u4E8E\u7B80\u5355', sev: '\u9AD8', color: C.red },
+      { name: '\u7B97\u6CD5\u53EF\u9006 (A\u2295B\u2295B=A)', sev: '\u9AD8', color: C.red },
+      { name: '\u65E0\u65F6\u95F4\u6233\u4FDD\u62A4', sev: '\u4E2D', color: C.amber },
+      { name: '\u52A0\u5BC6\u5BC6\u94A5\u786C\u7F16\u7801', sev: '\u4E2D', color: C.amber },
+      { name: '\u6FC0\u6D3B\u7801\u7EAF\u6570\u5B57\u683C\u5F0F', sev: '\u4F4E', color: C.green }
+    ];
+
+    var vulnEls = vulns.map(function(v, i) {
+      var delay = 0.08 + i * 0.1;
+      var op = interpolate(t, [delay, delay + 0.08], [0, 1], Easing.easeOut);
+      var x = interpolate(t, [delay, delay + 0.08], [-20, 0], Easing.easeOut);
+      return h('div', { key: i, style: { opacity: op, transform: 'translateX(' + x + 'px)', display: 'flex', alignItems: 'center', gap: 16, marginBottom: 14, background: C.card, border: '1px solid ' + C.border, borderRadius: 8, padding: '12px 18px' } },
+        h('span', { style: { flex: 1, fontSize: 14, color: C.text } }, v.name),
+        h('span', { style: { color: v.color, fontWeight: 700, fontSize: 13, minWidth: 32 } }, '\u25CF ' + v.sev)
+      );
+    });
+
+    return h('div', { style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 60, gap: 50 } },
+      h('div', { style: gridBgStyle }),
+      h('div', { style: scanLineStyle(t) }),
+      h('div', { style: { flex: 1, position: 'relative', zIndex: 1 } },
+        h('div', { style: { opacity: interpolate(t, [0, 0.08], [0, 1], Easing.easeOut), marginBottom: 28 } }, sectionNum('5', '\u5B89\u5168\u6027\u8BC4\u4F30', C.red)),
+        vulnEls
+      ),
+      h('div', { style: { flex: 1, position: 'relative', zIndex: 1 } },
+        h('div', { style: { opacity: interpolate(t, [0.55, 0.65], [0, 1], Easing.easeOut), marginBottom: 28 } }, sectionNum('6', 'Keygen \u9A8C\u8BC1', C.green)),
+        h('div', { style: { opacity: interpolate(t, [0.6, 0.72], [0, 1], Easing.easeOut), background: '#0d1117', border: '1px solid ' + C.border, borderRadius: 10, padding: '18px 24px', fontFamily: "'JetBrains Mono', monospace", fontSize: 13, lineHeight: 2, color: C.dim } },
+          h('div', null, h('span', { style: { color: C.cyan } }, 'def'), ' ', h('span', { style: { color: C.green } }, 'generate_key'), '(machine_code):'),
+          h('div', { style: { paddingLeft: 24 } }, 'text = machine_code[', h('span', { style: { color: C.amber } }, '-9'), ':', h('span', { style: { color: C.amber } }, '-1'), ']'),
+          h('div', { style: { paddingLeft: 24 } }, 'key = ', h('span', { style: { color: C.green } }, '""')),
+          h('div', { style: { paddingLeft: 24 } }, h('span', { style: { color: C.cyan } }, 'for'), ' c ', h('span', { style: { color: C.cyan } }, 'in'), ' text:'),
+          h('div', { style: { paddingLeft: 48 } }, 'key += ', h('span', { style: { color: C.cyan } }, 'str'), '(', h('span', { style: { color: C.cyan } }, 'ord'), '(c) ', h('span', { style: { color: C.green } }, '^'), ' ', h('span', { style: { color: C.cyan } }, 'ord'), '(', h('span', { style: { color: C.amber } }, "'o'"), '))'),
+          h('div', { style: { paddingLeft: 24 } }, h('span', { style: { color: C.cyan } }, 'return'), ' key'),
+          h('div', { style: { marginTop: 16, borderTop: '1px solid ' + C.border, paddingTop: 14 } },
+            h('div', { style: { opacity: interpolate(t, [0.78, 0.88], [0, 1], Easing.overshoot), textAlign: 'center' } },
+              h('div', { style: { fontSize: 11, color: C.dim, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 } }, '\u9A8C\u8BC1\u7ED3\u679C'),
+              h('div', { style: { fontSize: 20, fontWeight: 700, color: C.green, letterSpacing: 2 } }, '\u2705 \u4E0E C# bj() \u5B8C\u5168\u4E00\u81F4'),
+              h('div', { style: { fontSize: 13, color: C.cyan, marginTop: 6, letterSpacing: 1 } }, 'MAAA2HKMAV \u2192 4646469339363446')
+            )
+          )
+        )
+      )
+    );
+  }
+
+  // ── Main App ──
+  function App() {
+    return h(Stage, { duration: 30, width: 1920, height: 1080, bgColor: '#0a0e17', loop: true },
+      h(Sprite, { start: 0, end: 5 }, h(TitleScene)),
+      h(Sprite, { start: 4.5, end: 10.5 }, h(MachineCodeScene)),
+      h(Sprite, { start: 10, end: 17 }, h(BjAlgoScene)),
+      h(Sprite, { start: 16.5, end: 23 }, h(VerificationScene)),
+      h(Sprite, { start: 22.5, end: 30 }, h(SecurityScene))
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+})();
+</script>
+</body>
+</html>

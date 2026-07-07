@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微锐终端保密检查工具 v1.5 — 逆向分析</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0e17;
+    color: #e0e0e0;
+    font-family: 'JetBrains Mono', 'Noto Sans SC', monospace;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+  }
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: linear-gradient(rgba(0,229,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(0,229,255,0.03) 1px, transparent 1px);
+    background-size: 50px 50px;
+    pointer-events: none;
+  }
+  .container { position: relative; z-index: 1; max-width: 700px; width: 100%; }
+  h1 { font-size: 32px; color: #00e5ff; letter-spacing: 3px; margin-bottom: 8px; text-align: center; }
+  .sub { font-size: 14px; color: #607d8b; text-align: center; margin-bottom: 48px; }
+  .card {
+    background: #111827;
+    border: 1px solid #1e293b;
+    border-radius: 12px;
+    padding: 24px 28px;
+    margin-bottom: 20px;
+    transition: border-color 0.3s, box-shadow 0.3s;
+    text-decoration: none;
+    display: block;
+  }
+  .card:hover { border-color: #00e5ff; box-shadow: 0 0 20px rgba(0,229,255,0.15); }
+  .card .tag {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-size: 11px;
+    letter-spacing: 1px;
+    margin-bottom: 10px;
+  }
+  .card .tag.html { background: #ffab0020; color: #ffab00; border: 1px solid #ffab0050; }
+  .card .tag.react { background: #00e5ff20; color: #00e5ff; border: 1px solid #00e5ff50; }
+  .card .tag.python { background: #00e67620; color: #00e676; border: 1px solid #00e67650; }
+  .card h2 { font-size: 18px; color: #e0e0e0; margin-bottom: 8px; font-weight: 500; }
+  .card p { font-size: 13px; color: #607d8b; line-height: 1.6; }
+  .card .arrow { float: right; color: #00e5ff; font-size: 20px; margin-top: -30px; }
+  footer { margin-top: 40px; text-align: center; color: #374151; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>▸ 逆向分析报告</h1>
+  <div class="sub">微锐计算机终端保密检查工具 v1.5 · 单机检查_2.exe</div>
+
+  <a class="card" href="analysis-animation-html.html">
+    <span class="tag html">HTML</span>
+    <div class="arrow">→</div>
+    <h2>v1 · 滚动触发动画</h2>
+    <p>原生 HTML/CSS/JS 实现，滚动页面触发各阶段动画元素逐步入场。适合慢速浏览阅读。</p>
+  </a>
+
+  <a class="card" href="analysis-animation-mp4.html">
+    <span class="tag react">React + Stage</span>
+    <div class="arrow">→</div>
+    <h2>v2 · 时间轴动画</h2>
+    <p>基于 Stage + Sprite 时间轴引擎的 1920×1080 全屏动画，30 秒循环播放，带 scrubber 进度条控制。5 个场景无缝过渡。</p>
+  </a>
+
+  <a class="card" href="https://github.com/Bin4xin/analysis-animation/blob/main/README.md">
+    <span class="tag python">分析报告</span>
+    <div class="arrow">→</div>
+    <h2>机器码与激活码分析文档</h2>
+    <p>完整的 IDA Pro 逆向分析报告，涵盖机器码生成流程、bj() 核心算法、激活验证流程及安全性评估。</p>
+  </a>
+
+  <a class="card" href="https://github.com/Bin4xin/analysis-animation/blob/main/keygen_Crack.py">
+    <span class="tag python">Python</span>
+    <div class="arrow">→</div>
+    <h2>keygen_Crack.py</h2>
+    <p>激活码生成脚本，正确实现了 C# bj() 算法的 Python 版本。</p>
+  </a>
+
+  <footer>Bin4xin · 2026-07-07 · IDA Pro + ida-pro-mcp</footer>
+</div>
+</body>
+</html>
